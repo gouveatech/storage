@@ -1,0 +1,12 @@
+/vendor/
+/.phpunit.cache/
+/.phpstan-cache/
+/build/
+/coverage/
+/.gt-agentes/
+# Parent-workspace runtime directories that share this folder; they are not part of the package.
+/cache/
+/logs/
+/mail/
+/private/
+/sessions/

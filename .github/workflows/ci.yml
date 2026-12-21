@@ -1,0 +1,165 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  COMPOSER_ROOT_VERSION: 0.1.0
+
+jobs:
+  quality:
+    name: PHP ${{ matrix.php }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        php: ['8.1', '8.2', '8.3', '8.4', '8.5']
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: fileinfo, simplexml, curl, mbstring, intl
+          coverage: none
+          tools: composer:v2
+
+      - name: Install locked dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Run package checks
+        run: composer check
+
+      - name: Ensure checks leave a clean worktree
+        shell: bash
+        run: test -z "$(git status --porcelain --untracked-files=all)"
+
+  s3-integration:
+    name: Real S3 server (SeaweedFS) / PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1', '8.5']
+    env:
+      SEAWEEDFS_VERSION: '4.58'
+      SEAWEEDFS_SHA256: '3cb3b788cd8fee3405599af32ac06a47f19d9087b4beed57239befe765f2b7d7'
+      GT_S3_ENDPOINT: 'http://127.0.0.1:18333'
+      GT_S3_ACCESS_KEY: 'gtstorageAccess'
+      GT_S3_SECRET_KEY: 'gtstorageSecretKey0123456789abcdef'
+      GT_S3_BUCKET: 'gt-storage-test'
+      GT_S3_REGION: 'us-east-1'
+      GT_REQUIRE_S3: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: fileinfo, simplexml, curl, mbstring, intl
+          coverage: none
+          tools: composer:v2
+
+      - name: Install locked dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Download the pinned SeaweedFS release (checksum verified)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/weed.tar.gz" "https://github.com/seaweedfs/seaweedfs/releases/download/${SEAWEEDFS_VERSION}/linux_amd64.tar.gz"
+          echo "${SEAWEEDFS_SHA256}  $RUNNER_TEMP/weed.tar.gz" | sha256sum --check -
+          mkdir -p "$RUNNER_TEMP/seaweed/data"
+          tar -xzf "$RUNNER_TEMP/weed.tar.gz" -C "$RUNNER_TEMP/seaweed"
+
+      - name: Start the S3-compatible server (synthetic credentials, loopback only)
+        run: |
+          cat > "$RUNNER_TEMP/seaweed/s3.json" <<JSON
+          {"identities":[{"name":"gt-test","credentials":[{"accessKey":"${GT_S3_ACCESS_KEY}","secretKey":"${GT_S3_SECRET_KEY}"}],"actions":["Admin","Read","Write","List","Tagging"]}]}
+          JSON
+          nohup "$RUNNER_TEMP/seaweed/weed" mini -dir="$RUNNER_TEMP/seaweed/data" -ip=127.0.0.1 -ip.bind=127.0.0.1 \
+            -s3.config="$RUNNER_TEMP/seaweed/s3.json" -s3.port=18333 -admin.ui=false -bucket="${GT_S3_BUCKET}" \
+            > "$RUNNER_TEMP/seaweed/weed.log" 2>&1 &
+          for attempt in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18333/ || true)
+            if [ "$code" = "403" ] || [ "$code" = "200" ]; then echo "S3 endpoint is up (HTTP $code)"; exit 0; fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/seaweed/weed.log"
+          echo "The S3 server did not start" >&2
+          exit 1
+
+      - name: Run the S3 integration suite (a missing server fails, never skips)
+        run: vendor/bin/phpunit --configuration phpunit.xml.dist --testsuite Integration --fail-on-skipped
+
+      - name: Run the S3 example and the benchmarks against the server
+        run: |
+          php examples/s3-compatible.php
+          php benchmarks/run.php --iterations=40
+
+      - name: Server log on failure
+        if: failure()
+        run: tail -n 100 "$RUNNER_TEMP/seaweed/weed.log" || true
+
+  consumer:
+    name: Composer consumer / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: fileinfo, simplexml, curl, mbstring
+          coverage: none
+          tools: composer:v2
+
+      - name: Install locked dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Install the distributed archive in a clean project and run its examples
+        run: php scripts/consumer-check.php
+
+  code-audit:
+    name: Code Audit and Git metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Get the pinned Code Audit release
+        run: git clone --quiet --depth 1 --branch v1.1.0 https://github.com/gouveatech/gouveatech-code-audit.git "$RUNNER_TEMP/gtaudit"
+
+      - name: Scan repository content
+        run: python -X utf8 "$RUNNER_TEMP/gtaudit/gtaudit.py" scan . --fail-on low
+
+      - name: Audit pushed commit metadata
+        if: github.event_name == 'push'
+        run: python -X utf8 "$RUNNER_TEMP/gtaudit/gtaudit.py" git-meta --range HEAD --config .github/gtaudit-policy.json --lang en

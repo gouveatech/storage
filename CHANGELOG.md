@@ -1,0 +1,16 @@
+# Changelog
+
+All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [Semantic Versioning](https://semver.org/).
+
+## 0.1.0 - unreleased candidate
+
+### Added
+
+- `StorageInterface` and capability contracts (`TemporaryUrlInterface`, `Capabilities`) with distinct failure exceptions.
+- `LocalStorage`: confined root, atomic writes and no-clobber writes, bounded-memory streams, symlink and junction refusal, restrictive permissions, public and private separation, stale temporary file purge, signed URLs.
+- `S3Storage`: AWS Signature Version 4 on PSR-18/PSR-17 (no AWS SDK), path-style and virtual-hosted addressing, ListObjectsV2 pagination, copy, delete, metadata, multipart upload with abort, pre-signed URLs, optional conditional writes.
+- `NamespacedStorage` and `TenantStorageFactory`: tenant isolation by validated namespace.
+- `SignedUrlService`, `SigningKeys`: HMAC URLs bound to operation, expiry and tenant-qualified identity, key rotation, injectable clock.
+- `UploadHandler`, `UploadPolicy`, `UploadScannerInterface`: PSR-7 upload validation with real MIME detection and server-generated names.
+- `StorageServiceProvider` for `gouveatech/core`.
+- Examples, benchmarks, threat model, CI against a real S3-compatible server.

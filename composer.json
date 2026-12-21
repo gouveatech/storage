@@ -1,0 +1,70 @@
+{
+  "name": "gouveatech/storage",
+  "description": "Safe file storage for PHP: atomic local driver, S3-compatible driver with AWS Signature Version 4, validated PSR-7 uploads, tenant namespaces and signed temporary URLs.",
+  "type": "library",
+  "license": "MIT",
+  "keywords": ["storage", "filesystem", "s3", "sigv4", "upload", "psr-7", "psr-18", "multitenant"],
+  "homepage": "https://github.com/gouveatech/storage",
+  "authors": [
+    { "name": "Angelo Gouvea", "homepage": "https://github.com/gouveatech" }
+  ],
+  "support": {
+    "issues": "https://github.com/gouveatech/storage/issues",
+    "source": "https://github.com/gouveatech/storage",
+    "security": "https://github.com/gouveatech/storage/security/policy"
+  },
+  "require": {
+    "php": ">=8.1 <8.6"
+  },
+  "require-dev": {
+    "gouveatech/core": "^0.1.0",
+    "gouveatech/http": "^0.1.0",
+    "gouveatech/http-client": "^0.1.0",
+    "gouveatech/multitenant": "^0.1.0",
+    "nyholm/psr7": "^1.8",
+    "phpstan/phpstan": "^2.1",
+    "phpunit/phpunit": "^10.5",
+    "psr/http-client": "^1.0",
+    "psr/http-factory": "^1.0",
+    "psr/http-message": "^1.1 || ^2.0"
+  },
+  "suggest": {
+    "ext-fileinfo": "Required for real MIME detection in local metadata and upload validation.",
+    "psr/http-message": "Required for the PSR-7 UploadedFileInterface upload integration.",
+    "psr/http-client": "Required for the S3-compatible driver (any PSR-18 client; gouveatech/http-client is recommended).",
+    "psr/http-factory": "Required for the S3-compatible driver (PSR-17 request and stream factories).",
+    "gouveatech/http-client": "Recommended PSR-18 transport for the S3-compatible driver.",
+    "gouveatech/core": "Optional StorageServiceProvider integration.",
+    "gouveatech/multitenant": "Optional TenantStorageFactory integration."
+  },
+  "autoload": {
+    "psr-4": { "GouveaTech\\Storage\\": "src/" }
+  },
+  "autoload-dev": {
+    "psr-4": { "GouveaTech\\Storage\\Tests\\": "tests/" }
+  },
+  "scripts": {
+    "validate-metadata": "composer validate --strict",
+    "lint": "php scripts/lint.php",
+    "test": "phpunit --configuration phpunit.xml.dist",
+    "analyse": "phpstan analyse --no-progress --memory-limit=1G",
+    "security-audit": "composer audit --locked",
+    "example": "php examples/standalone.php",
+    "check": [
+      "@validate-metadata",
+      "@lint",
+      "@test",
+      "@analyse",
+      "@security-audit",
+      "@example"
+    ]
+  },
+  "config": {
+    "sort-packages": true,
+    "allow-plugins": {},
+    "platform-check": true,
+    "platform": { "php": "8.1.0" }
+  },
+  "minimum-stability": "stable",
+  "prefer-stable": true
+}
