@@ -7,6 +7,7 @@ use GouveaTech\Storage\Exception\AccessDeniedException;
 use GouveaTech\Storage\Exception\FileAlreadyExistsException;
 use GouveaTech\Storage\Exception\FileNotFoundException;
 use GouveaTech\Storage\Exception\FileTooLargeException;
+use GouveaTech\Storage\Exception\InvalidConfigurationException;
 use GouveaTech\Storage\ListOptions;
 use GouveaTech\Storage\NamespacedStorage;
 use GouveaTech\Storage\S3\S3Storage;
@@ -90,6 +91,73 @@ final class S3StorageIntegrationTest extends TestCase
         self::assertFalse($this->s3->exists('dir/b.txt'));
         $this->expectException(FileNotFoundException::class);
         $this->s3->copy('nothing.txt', 'x.txt');
+    }
+
+    public function testCopyAndMoveEnforceMaxBytesAgainstTheSourceObject(): void
+    {
+        $this->s3->write('bounded-source.txt', 'payload');
+
+        try {
+            $this->s3->copy('bounded-source.txt', 'copy-too-large.txt', new WriteOptions(maxBytes: 6));
+            self::fail('expected FileTooLargeException');
+        } catch (FileTooLargeException) {
+        }
+        self::assertFalse($this->s3->exists('copy-too-large.txt'));
+
+        try {
+            $this->s3->move('bounded-source.txt', 'move-too-large.txt', new WriteOptions(maxBytes: 6));
+            self::fail('expected FileTooLargeException');
+        } catch (FileTooLargeException) {
+        }
+        self::assertTrue($this->s3->exists('bounded-source.txt'));
+        self::assertFalse($this->s3->exists('move-too-large.txt'));
+
+        $this->s3->copy('bounded-source.txt', 'copy-bounded.txt', new WriteOptions(maxBytes: 7));
+        self::assertSame('payload', $this->s3->read('copy-bounded.txt'));
+        $this->s3->move('bounded-source.txt', 'move-bounded.txt', new WriteOptions(maxBytes: 7));
+        self::assertFalse($this->s3->exists('bounded-source.txt'));
+        self::assertSame('payload', $this->s3->read('move-bounded.txt'));
+    }
+
+    public function testTenantNamespacesPaginateOpaqueS3CursorsAndRejectReuse(): void
+    {
+        $a = NamespacedStorage::forTenant($this->s3, 'cursor-tenant-a');
+        $b = NamespacedStorage::forTenant($this->s3, 'cursor-tenant-b');
+        $names = ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt'];
+        foreach ($names as $name) {
+            $a->write($name, $name);
+        }
+        $b->write('private.txt', 'tenant-b');
+
+        $page = $a->list(null, new ListOptions(limit: 2));
+        self::assertNotNull($page->nextCursor);
+        foreach ([
+            static fn () => $b->list(null, new ListOptions(limit: 2, cursor: $page->nextCursor)),
+            static fn () => $a->list('nested', new ListOptions(limit: 2, cursor: $page->nextCursor)),
+            static fn () => $a->list(null, new ListOptions(limit: 3, cursor: $page->nextCursor)),
+        ] as $attempt) {
+            try {
+                $attempt();
+                self::fail('a cursor was reused across a tenant or list filter');
+            } catch (InvalidConfigurationException) {
+            }
+        }
+
+        $seen = array_map(static fn ($file): string => $file->path->value(), $page->files);
+        $cursor = $page->nextCursor;
+        $pages = 1;
+        while ($cursor !== null && $pages < 10) {
+            $page = $a->list(null, new ListOptions(limit: 2, cursor: $cursor));
+            foreach ($page->files as $file) {
+                $seen[] = $file->path->value();
+            }
+            $cursor = $page->nextCursor;
+            $pages++;
+        }
+
+        self::assertSame($names, $seen);
+        self::assertSame(3, $pages);
+        self::assertSame(['private.txt'], array_map(static fn ($file): string => $file->path->value(), $b->list()->files));
     }
 
     public function testNoClobberWithoutConditionalWritesUsesPreflightAndIsReportedAsNonAtomic(): void

@@ -234,6 +234,19 @@ final class LocalStorage implements StorageInterface, TemporaryUrlInterface
         if ($source->equals($destination)) {
             return;
         }
+        if ($options->maxBytes !== null) {
+            clearstatcache(true, $from);
+            $stat = @lstat($from);
+            if ($stat === false) {
+                throw new FileNotFoundException('The file does not exist.');
+            }
+            if (is_link($from) || ($stat['mode'] & 0170000) !== 0100000) {
+                throw new AccessDeniedException('The source is a link or not a regular file.');
+            }
+            if ((int) $stat['size'] > $options->maxBytes) {
+                throw new FileTooLargeException('The source file exceeds the configured move size limit.');
+            }
+        }
         $parent = $this->prepareParent($destination, true);
         $target = $parent . DIRECTORY_SEPARATOR . $destination->name();
         $this->assertTargetReplaceable($target);

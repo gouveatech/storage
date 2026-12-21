@@ -6,6 +6,7 @@ namespace GouveaTech\Storage;
 use DateTimeInterface;
 use GouveaTech\Storage\Exception\InvalidConfigurationException;
 use GouveaTech\Storage\Exception\InvalidPathException;
+use GouveaTech\Storage\Exception\InvalidResponseException;
 use GouveaTech\Storage\Exception\UnsupportedOperationException;
 use GouveaTech\Storage\SignedUrl\SignedUrlService;
 
@@ -19,6 +20,9 @@ use GouveaTech\Storage\SignedUrl\SignedUrlService;
  */
 final class NamespacedStorage implements StorageInterface, TemporaryUrlInterface
 {
+    private const LIST_CURSOR_PREFIX = 'gts1.';
+    private const MAX_LIST_CURSOR_BYTES = 4096;
+
     private readonly StoragePath $namespace;
 
     public function __construct(
@@ -120,20 +124,9 @@ final class NamespacedStorage implements StorageInterface, TemporaryUrlInterface
         $logical = $prefix === null ? StoragePath::root() : ($prefix instanceof StoragePath ? $prefix : StoragePath::prefix($prefix));
         $full = $logical->isRoot() ? $this->namespace : $this->namespace->join($logical);
         $options ??= new ListOptions();
-        $cursor = $options->cursor;
-        if ($cursor !== null) {
-            // Cursors are opaque keys that were handed out by this namespace; anything that could address another
-            // location is refused outright, and the namespace prefix is always applied.
-            foreach (explode('/', $cursor) as $segment) {
-                if ($segment === '..' || $segment === '.') {
-                    throw new InvalidConfigurationException('The listing cursor is invalid for this namespace.');
-                }
-            }
-            if (str_contains($cursor, "\\") || str_contains($cursor, "\0")) {
-                throw new InvalidConfigurationException('The listing cursor is invalid for this namespace.');
-            }
-            $cursor = $this->namespace->value() . '/' . $cursor;
-        }
+        $cursor = $options->cursor === null
+            ? null
+            : $this->decodeListCursor($options->cursor, $logical->value(), $options);
         $page = $this->inner->list($full, new ListOptions($options->limit, $cursor, $options->recursive));
 
         $strip = strlen($this->namespace->value()) + 1;
@@ -152,10 +145,9 @@ final class NamespacedStorage implements StorageInterface, TemporaryUrlInterface
         foreach ($page->directories as $directory) {
             $directories[] = StoragePath::of(substr($directory->value(), $strip));
         }
-        $next = $page->nextCursor;
-        if ($next !== null) {
-            $next = str_starts_with($next, $this->namespace->value() . '/') ? substr($next, $strip) : null;
-        }
+        $next = $page->nextCursor === null
+            ? null
+            : $this->encodeListCursor($page->nextCursor, $logical->value(), $options);
 
         return new ListPage($files, $directories, $next);
     }
@@ -210,6 +202,85 @@ final class NamespacedStorage implements StorageInterface, TemporaryUrlInterface
         $this->signedUrls->verify($logical, $this->full($logical)->value(), $query, $operation);
 
         return $logical;
+    }
+
+    /**
+     * Wraps the driver's cursor without interpreting it. The wrapper binds it to this namespace and the exact list
+     * filters, while the inner cursor remains opaque (for example, an S3 continuation token).
+     */
+    private function encodeListCursor(string $cursor, string $prefix, ListOptions $options): string
+    {
+        if ($cursor === '') {
+            throw new InvalidResponseException('The storage returned an empty listing cursor.');
+        }
+        try {
+            $payload = json_encode([
+                'v' => 1,
+                'n' => $this->namespace->value(),
+                'p' => $prefix,
+                'r' => $options->recursive,
+                'l' => $options->limit,
+                'c' => self::base64UrlEncode($cursor),
+            ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        } catch (\JsonException $failure) {
+            throw new InvalidResponseException('The storage returned a listing cursor that cannot be encoded.', 0, $failure);
+        }
+
+        $wrapped = self::LIST_CURSOR_PREFIX . self::base64UrlEncode($payload);
+        if (strlen($wrapped) > self::MAX_LIST_CURSOR_BYTES) {
+            throw new InvalidResponseException('The storage returned a listing cursor that exceeds the supported size.');
+        }
+
+        return $wrapped;
+    }
+
+    private function decodeListCursor(string $wrapped, string $prefix, ListOptions $options): string
+    {
+        if (strlen($wrapped) > self::MAX_LIST_CURSOR_BYTES || !str_starts_with($wrapped, self::LIST_CURSOR_PREFIX)) {
+            throw new InvalidConfigurationException('The listing cursor is invalid for this namespace or filter.');
+        }
+        $payloadBytes = self::base64UrlDecode(substr($wrapped, strlen(self::LIST_CURSOR_PREFIX)));
+        if ($payloadBytes === null) {
+            throw new InvalidConfigurationException('The listing cursor is malformed.');
+        }
+        try {
+            $payload = json_decode($payloadBytes, true, 8, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            throw new InvalidConfigurationException('The listing cursor is malformed.');
+        }
+        if (!is_array($payload) || count($payload) !== 6
+            || !array_key_exists('v', $payload) || $payload['v'] !== 1
+            || !array_key_exists('n', $payload) || $payload['n'] !== $this->namespace->value()
+            || !array_key_exists('p', $payload) || $payload['p'] !== $prefix
+            || !array_key_exists('r', $payload) || $payload['r'] !== $options->recursive
+            || !array_key_exists('l', $payload) || $payload['l'] !== $options->limit
+            || !array_key_exists('c', $payload) || !is_string($payload['c'])
+        ) {
+            throw new InvalidConfigurationException('The listing cursor is invalid for this namespace or filter.');
+        }
+        $cursor = self::base64UrlDecode($payload['c']);
+        if ($cursor === null || $cursor === '' || strlen($cursor) > self::MAX_LIST_CURSOR_BYTES
+            || preg_match('/[\x00-\x1f\x7f]/', $cursor) === 1
+        ) {
+            throw new InvalidConfigurationException('The listing cursor is malformed.');
+        }
+
+        return $cursor;
+    }
+
+    private static function base64UrlEncode(string $value): string
+    {
+        return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
+    }
+
+    private static function base64UrlDecode(string $value): ?string
+    {
+        if ($value === '' || preg_match('/\A[A-Za-z0-9_-]+\z/D', $value) !== 1) {
+            return null;
+        }
+        $decoded = base64_decode(strtr($value, '-_', '+/') . str_repeat('=', (4 - strlen($value) % 4) % 4), true);
+
+        return $decoded !== false && self::base64UrlEncode($decoded) === $value ? $decoded : null;
     }
 
     private function filePath(StoragePath|string $path): StoragePath

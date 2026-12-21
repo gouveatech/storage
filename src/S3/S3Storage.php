@@ -17,6 +17,7 @@ use GouveaTech\Storage\Exception\InvalidPathException;
 use GouveaTech\Storage\Exception\InvalidResponseException;
 use GouveaTech\Storage\Exception\StorageException;
 use GouveaTech\Storage\Exception\StorageUnavailableException;
+use GouveaTech\Storage\Exception\UnsupportedOperationException;
 use GouveaTech\Storage\FileMetadata;
 use GouveaTech\Storage\Internal\Streams;
 use GouveaTech\Storage\ListOptions;
@@ -199,12 +200,50 @@ final class S3Storage implements StorageInterface, TemporaryUrlInterface
     public function copy(StoragePath|string $source, StoragePath|string $destination, ?WriteOptions $options = null): void
     {
         $options ??= new WriteOptions();
+        $this->copyObject($source, $destination, $options);
+    }
+
+    public function move(StoragePath|string $source, StoragePath|string $destination, ?WriteOptions $options = null): void
+    {
+        if ($this->key($source) === $this->key($destination)) {
+            $this->metadata($source);
+
+            return;
+        }
+        $options ??= new WriteOptions();
+        $sourceEtag = $this->copyObject($source, $destination, $options);
+        if ($sourceEtag !== null) {
+            $this->deleteIfMatch($source, $sourceEtag);
+
+            return;
+        }
+        $this->delete($source);
+    }
+
+    /** @return non-empty-string|null ETag observed before a bounded server-side copy. */
+    private function copyObject(StoragePath|string $source, StoragePath|string $destination, WriteOptions $options): ?string
+    {
         $from = $this->key($source);
         $to = $this->key($destination);
+        $sourceEtag = null;
+        if ($options->maxBytes !== null) {
+            $sourceMetadata = $this->metadata($source);
+            if ($sourceMetadata->size > $options->maxBytes) {
+                throw new FileTooLargeException('The source object exceeds the configured copy size limit.');
+            }
+            $sourceEtag = $sourceMetadata->etag;
+            if ($sourceEtag === null || preg_match('/\\A[\\x21\\x23-\\x7e]{1,256}\\z/D', $sourceEtag) !== 1) {
+                throw new UnsupportedOperationException('A valid source ETag is required to enforce maxBytes during an S3 copy.');
+            }
+        }
         $this->preflightOverwrite($to, $options);
         $headers = [
             'x-amz-copy-source' => '/' . $this->config->bucket . '/' . implode('/', array_map('rawurlencode', explode('/', $from))),
         ];
+        if ($sourceEtag !== null) {
+            // Pin the source entity observed by HEAD so a concurrent replacement cannot bypass maxBytes.
+            $headers['x-amz-copy-source-if-match'] = '"' . $sourceEtag . '"';
+        }
         if ($options->mimeType !== null || $options->userMetadata !== []) {
             $headers['x-amz-metadata-directive'] = 'REPLACE';
             if ($options->mimeType !== null) {
@@ -218,18 +257,33 @@ final class S3Storage implements StorageInterface, TemporaryUrlInterface
             $headers['if-none-match'] = '*';
         }
         $response = $this->send('PUT', $to, [], $headers, '');
+        if ($sourceEtag !== null && $response->getStatusCode() === 412) {
+            $this->throwCopyPreconditionFailure($destination, $options);
+        }
         $this->expectSuccess($response, [200]);
         // S3 can report a failure inside a 200 response of a copy.
         $document = $this->parseXml($this->bounded($response, self::MAX_ERROR_BYTES), true);
         if ($document !== null && $document->getName() === 'Error') {
+            if ($sourceEtag !== null && $this->text($document, 'Code') === 'PreconditionFailed') {
+                $this->throwCopyPreconditionFailure($destination, $options);
+            }
             throw $this->errorFromXml($document, 200);
         }
+
+        return $sourceEtag;
     }
 
-    public function move(StoragePath|string $source, StoragePath|string $destination, ?WriteOptions $options = null): void
+    /** Removes only the source entity whose ETag was pinned by a successful bounded copy. */
+    private function deleteIfMatch(StoragePath|string $path, string $etag): void
     {
-        $this->copy($source, $destination, $options);
-        $this->delete($source);
+        $response = $this->send('DELETE', $this->key($path), [], ['if-match' => '"' . $etag . '"'], '');
+        if ($response->getStatusCode() === 404) {
+            return;
+        }
+        if ($response->getStatusCode() === 412) {
+            throw new StorageException('The source changed after the copy and was not deleted.');
+        }
+        $this->expectSuccess($response, [200, 204]);
     }
 
     public function list(StoragePath|string|null $prefix = null, ?ListOptions $options = null): ListPage
@@ -574,6 +628,22 @@ final class S3Storage implements StorageInterface, TemporaryUrlInterface
         if ($head->getStatusCode() !== 404) {
             $this->expectSuccess($head, [200]);
         }
+    }
+
+    /** Distinguishes an existing destination from a concurrent source change after an ETag-conditional copy. */
+    private function throwCopyPreconditionFailure(StoragePath|string $destination, WriteOptions $options): never
+    {
+        if (!$options->overwrite && $this->config->conditionalWrites) {
+            try {
+                $this->metadata($destination);
+            } catch (FileNotFoundException) {
+                throw new StorageException('The source changed during the bounded copy; recheck the source before retrying.');
+            }
+
+            throw new FileAlreadyExistsException('The destination object already exists.');
+        }
+
+        throw new StorageException('The source changed during the bounded copy; recheck the source before retrying.');
     }
 
     /** @return array<string, string> */

@@ -88,8 +88,24 @@ final class SigV4SignerTest extends TestCase
         self::assertSame('token123', $headers['x-amz-security-token']);
         self::assertStringContainsString('x-amz-security-token', $headers['authorization']);
         self::assertStringNotContainsString('wJalrXUtnFEMI', print_r($creds, true));
-        self::assertStringNotContainsString('wJalrXUtnFEMI', var_export($creds->__debugInfo(), true));
+        self::assertStringNotContainsString('wJalrXUtnFEMI', var_export($creds, true));
+        self::assertStringNotContainsString('token123', var_export($creds, true));
+        ob_start();
+        var_dump($creds);
+        $debugDump = (string) ob_get_clean();
+        self::assertStringNotContainsString('wJalrXUtnFEMI', $debugDump);
+        self::assertStringNotContainsString('token123', $debugDump);
         $this->expectException(\LogicException::class);
         serialize($creds);
+    }
+
+    public function testDirectVarExportWithSyntheticCredentialsDoesNotExposeSecretMaterial(): void
+    {
+        $credentials = new S3Credentials('SYNTHETIC-AK-ID', 'SYNTHETIC-SECRET-MATERIAL', 'SYNTHETIC-SESSION-TOKEN');
+        $export = var_export($credentials, true);
+
+        self::assertStringNotContainsString('SYNTHETIC-SECRET-MATERIAL', $export);
+        self::assertStringNotContainsString('SYNTHETIC-SESSION-TOKEN', $export);
+        self::assertStringContainsString('SYNTHETIC-AK-ID', $export);
     }
 }

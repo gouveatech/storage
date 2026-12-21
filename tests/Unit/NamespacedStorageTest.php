@@ -5,6 +5,7 @@ namespace GouveaTech\Storage\Tests\Unit;
 
 use DateTimeImmutable;
 use GouveaTech\Storage\Exception\FileNotFoundException;
+use GouveaTech\Storage\Exception\InvalidConfigurationException;
 use GouveaTech\Storage\Exception\InvalidPathException;
 use GouveaTech\Storage\Exception\InvalidSignatureException;
 use GouveaTech\Storage\FixedClock;
@@ -137,8 +138,37 @@ final class NamespacedStorageTest extends TestCase
             self::fail('a traversing cursor was accepted');
         } catch (\GouveaTech\Storage\Exception\InvalidConfigurationException) {
         }
-        $page = $a->list(null, new ListOptions(cursor: 'zzz'));
-        self::assertSame([], $page->files);
+        try {
+            $a->list(null, new ListOptions(cursor: 'zzz'));
+            self::fail('a raw driver cursor was accepted');
+        } catch (InvalidConfigurationException) {
+        }
+    }
+
+    public function testOpaqueCursorIsBoundToNamespaceAndListFilters(): void
+    {
+        $a = $this->tenant('tenant-a');
+        $b = $this->tenant('tenant-b');
+        foreach (['one', 'two', 'three'] as $name) {
+            $a->write($name . '.txt', $name);
+        }
+        $cursor = $a->list(null, new ListOptions(limit: 2))->nextCursor;
+        self::assertNotNull($cursor);
+
+        $attempts = [
+            static fn () => $b->list(null, new ListOptions(limit: 2, cursor: $cursor)),
+            static fn () => $a->list('nested', new ListOptions(limit: 2, cursor: $cursor)),
+            static fn () => $a->list(null, new ListOptions(limit: 3, cursor: $cursor)),
+            static fn () => $a->list(null, new ListOptions(limit: 2, cursor: $cursor, recursive: false)),
+            static fn () => $a->list(null, new ListOptions(limit: 2, cursor: 'gts1.%')),
+        ];
+        foreach ($attempts as $attempt) {
+            try {
+                $attempt();
+                self::fail('a cursor from another namespace, filter or malformed input was accepted');
+            } catch (InvalidConfigurationException) {
+            }
+        }
     }
 
     public function testSignedUrlsAreBoundToTheTenant(): void

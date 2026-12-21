@@ -93,6 +93,23 @@ final class LocalStorageTest extends TestCase
         self::assertFalse($this->storage->exists('s.txt'));
     }
 
+    public function testMoveHonoursMaxBytesAndLeavesSourceWhenTheLimitIsExceeded(): void
+    {
+        $this->storage->write('bounded-source.txt', 'payload');
+
+        try {
+            $this->storage->move('bounded-source.txt', 'too-large.txt', new WriteOptions(maxBytes: 6));
+            self::fail('expected FileTooLargeException');
+        } catch (FileTooLargeException) {
+        }
+
+        self::assertTrue($this->storage->exists('bounded-source.txt'));
+        self::assertFalse($this->storage->exists('too-large.txt'));
+        $this->storage->move('bounded-source.txt', 'bounded.txt', new WriteOptions(maxBytes: 7));
+        self::assertFalse($this->storage->exists('bounded-source.txt'));
+        self::assertSame('payload', $this->storage->read('bounded.txt'));
+    }
+
     public function testCopyAndMoveRespectNoClobber(): void
     {
         $this->storage->write('a.txt', 'A');

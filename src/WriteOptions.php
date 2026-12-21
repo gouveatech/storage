@@ -5,7 +5,7 @@ namespace GouveaTech\Storage;
 
 use GouveaTech\Storage\Exception\InvalidConfigurationException;
 
-/** Immutable options for write, writeStream and copy. */
+/** Immutable options for write, writeStream, copy and move. */
 final class WriteOptions
 {
     /** @var array<string, string> */

@@ -12,6 +12,7 @@ use GouveaTech\Storage\Exception\InvalidConfigurationException;
 use GouveaTech\Storage\Exception\InvalidResponseException;
 use GouveaTech\Storage\Exception\StorageException;
 use GouveaTech\Storage\Exception\StorageUnavailableException;
+use GouveaTech\Storage\Exception\UnsupportedOperationException;
 use GouveaTech\Storage\FixedClock;
 use GouveaTech\Storage\S3\S3Config;
 use GouveaTech\Storage\S3\S3Credentials;
@@ -158,6 +159,107 @@ final class S3StorageFailureTest extends TestCase
         $this->client->queue(self::error(200, 'InternalError'));
         $this->expectException(StorageUnavailableException::class);
         $this->s3->copy('a.txt', 'b.txt');
+    }
+
+    public function testCopySizeLimitUsesHeadAndPinsTheSourceEntityTag(): void
+    {
+        $this->client->queue(new Response(200, ['Content-Length' => '5', 'ETag' => '"source-v1"']));
+        $this->client->queue(self::xml(200, '<CopyObjectResult/>'));
+
+        $this->s3->copy('source.txt', 'copy.txt', new WriteOptions(maxBytes: 5));
+
+        self::assertCount(2, $this->client->requests);
+        self::assertSame('HEAD', $this->client->requests[0]->getMethod());
+        self::assertSame('PUT', $this->client->requests[1]->getMethod());
+        self::assertSame('"source-v1"', $this->client->requests[1]->getHeaderLine('x-amz-copy-source-if-match'));
+    }
+
+    public function testOversizedCopyAndMoveFailBeforeCopyAndKeepSource(): void
+    {
+        $this->client->queue(new Response(200, ['Content-Length' => '11', 'ETag' => '"source-v1"']));
+        try {
+            $this->s3->move('source.txt', 'moved.txt', new WriteOptions(maxBytes: 10));
+            self::fail('expected FileTooLargeException');
+        } catch (FileTooLargeException) {
+        }
+
+        self::assertCount(1, $this->client->requests);
+        self::assertSame('HEAD', $this->client->requests[0]->getMethod());
+    }
+
+    public function testCopyLimitFailsClosedWhenSourceHasNoUsableEntityTag(): void
+    {
+        $this->client->queue(new Response(200, ['Content-Length' => '5']));
+        $this->expectException(UnsupportedOperationException::class);
+        $this->s3->copy('source.txt', 'copy.txt', new WriteOptions(maxBytes: 5));
+    }
+
+    public function testCopyLimitPropagatesHeadFailuresWithoutStartingACopy(): void
+    {
+        $this->client->queue(self::error(404, 'NoSuchKey'));
+        try {
+            $this->s3->copy('missing.txt', 'copy.txt', new WriteOptions(maxBytes: 5));
+            self::fail('expected FileNotFoundException');
+        } catch (FileNotFoundException) {
+        }
+        self::assertCount(1, $this->client->requests);
+
+        $this->client->queue(self::error(503, 'ServiceUnavailable'));
+        try {
+            $this->s3->copy('source.txt', 'copy.txt', new WriteOptions(maxBytes: 5));
+            self::fail('expected StorageUnavailableException');
+        } catch (StorageUnavailableException) {
+        }
+        self::assertCount(2, $this->client->requests);
+        self::assertSame(['HEAD', 'HEAD'], array_map(static fn ($request): string => $request->getMethod(), $this->client->requests));
+    }
+
+    public function testConcurrentSourceChangeDuringBoundedMoveDoesNotDeleteSource(): void
+    {
+        $this->client->queue(new Response(200, ['Content-Length' => '5', 'ETag' => '"source-v1"']));
+        $this->client->queue(self::error(412, 'PreconditionFailed'));
+        try {
+            $this->s3->move('source.txt', 'moved.txt', new WriteOptions(maxBytes: 5));
+            self::fail('expected source-change failure');
+        } catch (StorageException $failure) {
+            self::assertSame(StorageException::class, $failure::class);
+            self::assertStringContainsString('source changed', $failure->getMessage());
+        }
+
+        self::assertSame(['HEAD', 'PUT'], array_map(static fn ($request): string => $request->getMethod(), $this->client->requests));
+    }
+
+    public function testBoundedMoveDoesNotDeleteAReplacementSourceAfterTheCopy(): void
+    {
+        $this->client->queue(new Response(200, ['Content-Length' => '5', 'ETag' => '"source-v1"']));
+        $this->client->queue(self::xml(200, '<CopyObjectResult/>'));
+        $this->client->queue(self::error(412, 'PreconditionFailed'));
+
+        try {
+            $this->s3->move('source.txt', 'moved.txt', new WriteOptions(maxBytes: 5));
+            self::fail('expected conditional source deletion to fail');
+        } catch (StorageException $failure) {
+            self::assertSame('The source changed after the copy and was not deleted.', $failure->getMessage());
+        }
+
+        self::assertSame(['HEAD', 'PUT', 'DELETE'], array_map(static fn ($request): string => $request->getMethod(), $this->client->requests));
+        self::assertSame('"source-v1"', $this->client->requests[2]->getHeaderLine('if-match'));
+    }
+
+    public function testMoveToTheSameKeyIsANoOp(): void
+    {
+        $this->client->queue(new Response(200, ['Content-Length' => '5', 'ETag' => '"source-v1"']));
+        $this->s3->move('same.txt', 'same.txt', new WriteOptions(maxBytes: 5));
+
+        self::assertSame(['HEAD'], array_map(static fn ($request): string => $request->getMethod(), $this->client->requests));
+    }
+
+    public function testEmbeddedCopyPreconditionFailureIsReportedAsSourceChange(): void
+    {
+        $this->client->queue(new Response(200, ['Content-Length' => '5', 'ETag' => '"source-v1"']));
+        $this->client->queue(self::xml(200, '<Error><Code>PreconditionFailed</Code></Error>'));
+        $this->expectException(StorageException::class);
+        $this->s3->copy('source.txt', 'copy.txt', new WriteOptions(maxBytes: 5));
     }
 
     public function testMultipartIsAbortedWhenAPartFails(): void
