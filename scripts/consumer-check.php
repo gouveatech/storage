@@ -64,7 +64,7 @@ $package = [
 $consumer = [
     'name' => 'consumer/check',
     'repositories' => [['type' => 'package', 'package' => $package]],
-    'require' => ['gouveatech/storage' => '0.1.0', 'nyholm/psr7' => '^1.8'],
+    'require' => ['gouveatech/storage' => '0.1.0', 'nyholm/psr7' => '^1.8', 'psr/http-client' => '^1.0', 'psr/http-factory' => '^1.0'],
     'minimum-stability' => 'dev',
     'prefer-stable' => true,
     'config' => ['allow-plugins' => false],
@@ -103,6 +103,12 @@ foreach ($markers as $example => $marker) {
         fail('example failed from the installed package: ' . $example, $out);
     }
     echo "ok  {$example}\n";
+}
+
+[$code, $out] = run([PHP_BINARY, __DIR__ . '/release-homologation.php', $work . '/app'], $work . '/app');
+echo $out;
+if ($code !== 0) {
+    fail('release homologation failed against the installed package', $out);
 }
 
 echo "consumer check passed\n";

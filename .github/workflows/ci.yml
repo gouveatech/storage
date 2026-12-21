@@ -103,6 +103,9 @@ jobs:
       - name: Run the S3 integration suite (a missing server fails, never skips)
         run: vendor/bin/phpunit --configuration phpunit.xml.dist --testsuite Integration --fail-on-skipped
 
+      - name: Homologate the distributed archive against the real S3 server (a missing server fails, never skips)
+        run: php scripts/consumer-check.php
+
       - name: Run the S3 example and the benchmarks against the server
         run: |
           php examples/s3-compatible.php
