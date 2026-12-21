@@ -2,12 +2,13 @@
 
 ## Retomada
 
+- Packagist (mission GT-FRAMEWORK-016-PACKAGIST-FINAL, 21/12/2026): `gouveatech/storage` v0.1.0 is indexed; a clean consumer installed it only from Packagist, source/dist `651059145e220933474a4a722e67ac7b1485a23f`, and the 118-check script, six examples and online audit passed. See the section at the end.
 - Done and proved: `gouveatech/storage` v0.1.0 is tagged (annotated), released on GitHub and homologated from the public archive; CI is green, including a real SeaweedFS S3 server with no skips.
 - Decisions closed: the release workflow creates the GitHub Release with the repository's own `GITHUB_TOKEN`; the tag is never moved; no Packagist registration was made on the owner's behalf.
-- Blocker: none for the release. Packagist registration is the owner's step.
-- Next: owner registers the package on Packagist; then re-run the consumer without the archive URL if a Packagist-only proof is wanted.
+- Blocker: none. Packagist was registered by the owner and verified.
+- Next: nothing pending for v0.1.0.
 
-**Verdict: APPROVED, PUBLISHED ON GITHUB, HOMOLOGATED.** No new product defect was found. The mission added one test-only artifact (the release homologation script) and the release workflow.
+**Verdict: APPROVED, PUBLISHED ON GITHUB AND PACKAGIST, HOMOLOGATED.** No new product defect was found. The mission added one test-only artifact (the release homologation script) and the release workflow.
 
 ## Release
 
@@ -17,14 +18,14 @@
 - Release-preparation SHA: `651059145e220933474a4a722e67ac7b1485a23f` (CHANGELOG, README status line, release workflow; no `src/` change).
 - Annotated tag `v0.1.0`: tag object `763b397758bb96567ac2e17b82fb51b34b311fad`, target `651059145e220933474a4a722e67ac7b1485a23f`. Verified with `git ls-remote` (`refs/tags/v0.1.0^{}`) and the GitHub API (`object.type = tag`). No tag was moved or replaced.
 - GitHub Release: https://github.com/gouveatech/storage/releases/tag/v0.1.0 (not a draft, not a pre-release; notes taken from `CHANGELOG.md`). Created by workflow `Release`, run [50842244183](https://github.com/gouveatech/storage/actions/runs/50842244183), which first requires an annotated tag and a matching changelog section.
-- Packagist: not registered by this mission (owner action).
+- Packagist: https://packagist.org/packages/gouveatech/storage, registered by the owner (see the final section).
 
 ## Distribution archive and integrity
 
 - Source ZIP `https://github.com/gouveatech/storage/archive/refs/tags/v0.1.0.zip`: SHA-256 `bbf4a0adc0253e8b3005b674095290a263a71a7b3b7f2f56ce575a075a5a3d34`; the embedded commit comment is `651059145e220933474a4a722e67ac7b1485a23f`.
 - The archive honours `export-ignore`: it holds `src/`, `examples/`, `docs/` (without `docs/mission`), `composer.json` and the legal and security documents, and contains no `tests/`, `scripts/`, `benchmarks/`, `.github/`, `composer.lock`, `phpunit.xml.dist` or `phpstan.neon.dist`.
 - A clean consumer installed the package from that GitHub ZIP as the only source: no `path` repository, no VCS repository, `minimum-stability: stable`. `installed.json` reports version `0.1.0`, dist type `zip`, reference `651059145e220933474a4a722e67ac7b1485a23f`, equal to the tag target. `composer audit --locked` on the consumer: no advisories.
-- Limit: Composer `package`-type repository pointing at the GitHub archive is the closest possible proof before the owner registers the package on Packagist; a Packagist-resolved install was not possible and is not claimed.
+- That first proof used a `package`-type repository because the package was not yet on Packagist; it is superseded by the Packagist-only proof in the last section.
 
 ## Homologation of the distributed package
 
@@ -66,4 +67,14 @@ A first draft of the script asserted two things the contract never promised, and
 
 ## Delivery
 
-Packagist registration remains an owner decision. Nothing else is pending for v0.1.0.
+Nothing is pending for v0.1.0.
+
+## Packagist homologation (GT-FRAMEWORK-016-PACKAGIST-FINAL)
+
+- Packagist metadata (`repo.packagist.org/p2/gouveatech/storage.json`): one version, `v0.1.0`, source and dist reference both `651059145e220933474a4a722e67ac7b1485a23f`, dist type zip. The tag was not touched.
+- A clean consumer in a temporary directory with an empty `composer.json` (no `repositories` entry; the only repository was `packagist.org`) ran `composer require gouveatech/storage:0.1.0` plus `nyholm/psr7`, `psr/http-client` and `psr/http-factory`. `installed.json`: version `v0.1.0`, dist zip, dist and source reference `651059145e220933474a4a722e67ac7b1485a23f`, equal to the tag target.
+- `composer audit --locked` online: no advisories.
+- The installed package holds `src/`, `examples/`, `docs/` and the legal and security documents only.
+- The six distributed examples ran from `vendor` (the S3 example reports its documented skip without an endpoint) and `scripts/release-homologation.php` passed **118 checks** against the installed package.
+- Real S3 was not rerun locally; the CI evidence above (SeaweedFS 4.58, PHP 8.1 and 8.5, no skips) is reused as the mission directs. The code is byte-identical to the tag, since this mission changed documentation only.
+- The temporary consumer was removed. The runtime checkout `C:\xampp\htdocs\gouveatech\storage` was not touched.
