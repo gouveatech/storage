@@ -50,11 +50,16 @@ final class LocalConcurrencyTest extends TestCase
         $reader = new LocalStorage($this->root);
         $deadline = microtime(true) + 60;
         $running = true;
+        /** @var array<int, int> $exitCodes The first status call after a child exits is the only reliable source (proc_close returns -1 after it on PHP < 8.3). */
+        $exitCodes = [];
         while ($running && microtime(true) < $deadline) {
             $running = false;
-            foreach ($processes as [$process]) {
-                if ((proc_get_status($process)['running'])) {
+            foreach ($processes as $index => [$process]) {
+                $status = proc_get_status($process);
+                if ($status['running']) {
                     $running = true;
+                } elseif (!isset($exitCodes[$index])) {
+                    $exitCodes[$index] = $status['exitcode'];
                 }
             }
             try {
@@ -64,13 +69,13 @@ final class LocalConcurrencyTest extends TestCase
                 // not yet written, or briefly unavailable while renamed on Windows
             }
         }
-        foreach ($processes as [$process, $pipes]) {
+        foreach ($processes as $index => [$process, $pipes]) {
             $out = (string) stream_get_contents($pipes[1]);
             $err = (string) stream_get_contents($pipes[2]);
             fclose($pipes[1]);
             fclose($pipes[2]);
-            $code = proc_close($process);
-            $results[] = [$code, $out . $err];
+            $closed = proc_close($process);
+            $results[] = [$exitCodes[$index] ?? $closed, $out . $err];
         }
 
         return $results;
