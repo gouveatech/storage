@@ -2,7 +2,7 @@
 
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [Semantic Versioning](https://semver.org/).
 
-## 0.1.0 - unreleased candidate
+## 0.1.0 - 2026-12-21
 
 ### Added
 
@@ -14,3 +14,9 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 - `UploadHandler`, `UploadPolicy`, `UploadScannerInterface`: PSR-7 upload validation with real MIME detection and server-generated names.
 - `StorageServiceProvider` for `gouveatech/core`.
 - Examples, benchmarks, threat model, CI against a real S3-compatible server.
+
+### Hardened before release
+
+- Namespaced listings wrap driver cursors in opaque state bound to the namespace, prefix, recursion flag and page size; foreign, malformed and raw cursors are refused and S3 continuation tokens are passed through untouched.
+- Bounded S3 `copy()` and `move()` check the size with HEAD and copy conditionally on the observed ETag; a failed or raced move never deletes an unverified source. Bounded local `move()` checks `maxBytes` before touching the source.
+- `S3Credentials` keeps the secret and session token out of `var_export()`, `var_dump()`, `print_r()`, JSON and serialization.

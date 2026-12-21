@@ -2,7 +2,7 @@
 
 File storage for PHP 8.1 to 8.5: one small contract, a hardened local driver, an S3-compatible driver built on PSR-18, tenant namespaces, validated uploads and signed URLs. No AWS SDK, no framework, no required third-party services.
 
-> **Status: 0.1.0 candidate.** The API may still change before the first stable release. Nothing is tagged or published yet.
+> **Status: 0.1.0, first stable release.** Releases follow Semantic Versioning; the public API in this document is covered by the tests and the threat model.
 
 ```bash
 composer require gouveatech/storage
