@@ -110,4 +110,13 @@ php benchmarks/run.php         # micro-benchmarks (repository only)
 
 The S3 integration tests run against a real S3-compatible server when `GT_S3_ENDPOINT`, `GT_S3_ACCESS_KEY`, `GT_S3_SECRET_KEY` and `GT_S3_BUCKET` are set (CI uses SeaweedFS, Apache-2.0). `GT_REQUIRE_S3=1` turns a missing server into a failure.
 
-License: MIT.
+Starting with `v0.2.0`, this package is source-available under the MIT License,
+Commons Clause 1.0 and GouveaTech Commercial Integration and Attribution
+Addendum 1.0. The terms permit free use, modification and integration in
+commercial software and SaaS, while restricting sale of the library itself or
+a substantially equivalent derivative. Retain the included copyright,
+license and attribution notices. This combined license is not approved by the
+Open Source Initiative.
+
+The published `v0.1.0` release remains under its original MIT terms. See
+[LICENSE](LICENSE) for the complete terms for this version.

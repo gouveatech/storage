@@ -14,6 +14,7 @@ permissions:
 
 jobs:
   release:
+    if: ${{ github.ref_name != 'v0.2.0' && inputs.tag != 'v0.2.0' }}
     name: Publish the GitHub Release
     runs-on: ubuntu-latest
     timeout-minutes: 10

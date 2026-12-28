@@ -2,7 +2,7 @@
   "name": "gouveatech/storage",
   "description": "Safe file storage for PHP: atomic local driver, S3-compatible driver with AWS Signature Version 4, validated PSR-7 uploads, tenant namespaces and signed temporary URLs.",
   "type": "library",
-  "license": "MIT",
+  "license": "(MIT AND LicenseRef-GouveaTech-Source-Available-1.0)",
   "keywords": ["storage", "filesystem", "s3", "sigv4", "upload", "psr-7", "psr-18", "multitenant"],
   "homepage": "https://github.com/gouveatech/storage",
   "authors": [

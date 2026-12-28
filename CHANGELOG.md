@@ -2,6 +2,12 @@
 
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [Semantic Versioning](https://semver.org/).
 
+## 0.2.0 - 2026-12-28
+
+### Changed
+
+- The license is now source-available under MIT + Commons Clause 1.0 + GouveaTech Commercial Integration and Attribution Addendum 1.0. The published `v0.1.0` release remains under its original MIT terms. Runtime code and public APIs are unchanged.
+
 ## 0.1.0 - 2026-12-21
 
 ### Added
